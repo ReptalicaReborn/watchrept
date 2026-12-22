@@ -2262,7 +2262,7 @@ internal fun MessageBubble(
                             msg.referencedMessage?.attachments ?: emptyList()
                         }
                         fwdAtts.filter { it.isImage }.forEach { att ->
-                            MediaImage(att.proxyUrl, att.displayName, imageLoader, spoiler = att.isSpoiler)
+                            MediaImage(att.proxyUrl, att.displayName, imageLoader, spoiler = att.isSpoiler, width = att.width, height = att.height)
                         }
                         fwdAtts.filter { it.isOtherFile }.forEach { att -> FileAttachment(att) }
                         val fwdEmbeds = msg.forwardedEmbeds.ifEmpty {
@@ -2306,7 +2306,7 @@ internal fun MessageBubble(
                 }
 
                 msg.attachments.filter { it.isImage }.forEach { att ->
-                    MediaImage(att.proxyUrl, att.displayName, imageLoader, spoiler = att.isSpoiler)
+                    MediaImage(att.proxyUrl, att.displayName, imageLoader, spoiler = att.isSpoiler, width = att.width, height = att.height)
                 }
                 msg.attachments.filter { it.isVideo }.forEach { att ->
                     SpoilerCover(att.isSpoiler, att.id, Modifier.padding(top = 2.dp).size(width = 140.dp, height = 80.dp)) {
@@ -2799,25 +2799,55 @@ private fun MediaImage(
     size: Dp = 120.dp,
     /** Marked as a spoiler by the sender: not even loaded until tapped. */
     spoiler: Boolean = false,
+    /** The picture's own size, when known. */
+    width: Int? = null,
+    height: Int? = null,
 ) {
     var revealed by rememberSaveable(url) { mutableStateOf(false) }
     if (spoiler && !revealed) {
         SpoilerPlaceholder(Modifier.padding(top = 2.dp).size(size), "Spoiler") { revealed = true }
         return
     }
+    ChatPicture(url, url, width, height, size, contentDesc, imageLoader, Modifier.padding(top = 2.dp).size(size))
+}
+
+/**
+ * A picture in the chat; a tap opens it full screen. Shows [url], the original - or in lite mode a copy the size it is
+ * drawn at ([box]), which Discord makes from [proxyUrl]. Saving always saves the original.
+ */
+@Composable
+private fun ChatPicture(
+    url: String,
+    proxyUrl: String?,
+    width: Int?,
+    height: Int?,
+    box: Dp,
+    contentDesc: String,
+    imageLoader: ImageLoader,
+    modifier: Modifier,
+) {
     var viewing by remember { mutableStateOf(false) }
+    // Should a copy ever fail to load, the original still does.
+    var copyFailed by remember(url) { mutableStateOf(false) }
+    fun sized(maxPx: Int): String =
+        if (Perf.lite && !copyFailed && proxyUrl != null) MediaSize.fit(proxyUrl, width, height, maxPx) else url
+
+    val shown = sized(with(LocalDensity.current) { box.roundToPx() })
     AsyncImage(
         model = ImageRequest.Builder(LocalContext.current)
-            .data(url).crossfade(true).build(),
+            .data(shown).crossfade(true).build(),
         imageLoader = imageLoader,
         contentDescription = contentDesc,
         contentScale = ContentScale.Fit,
-        modifier = Modifier
-            .padding(top = 2.dp)
-            .size(size)
-            .clickable { viewing = true }
+        onError = { if (shown != url) copyFailed = true },
+        modifier = modifier.clickable { viewing = true }
     )
-    if (viewing) ImageViewer(url, contentDesc, imageLoader) { viewing = false }
+    if (viewing) {
+        ImageViewer(
+            sized(MediaSize.VIEWER_PX), contentDesc, imageLoader,
+            saveUrl = url, previewUrl = shown.takeIf { it != url }
+        ) { viewing = false }
+    }
 }
 
 /** Strikethrough and/or underline for a markdown span (null when neither). */
@@ -2914,25 +2944,13 @@ private fun EmbedCard(embed: Embed, imageLoader: ImageLoader) {
             }
         }
 
-        val imgUrl = embed.displayImageUrl
-        var viewingEmbedImage by remember { mutableStateOf(false) }
-        if (imgUrl != null) {
+        embed.displayImageUrl?.let { imgUrl ->
             Spacer(Modifier.height(4.dp))
-            AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data(imgUrl).crossfade(true).build(),
-                imageLoader = imageLoader,
-                contentDescription = embed.title ?: "embed image",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 120.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .clickable { viewingEmbedImage = true }
+            ChatPicture(
+                imgUrl, embed.displayImageProxyUrl, embed.displayImageWidth, embed.displayImageHeight, 160.dp,
+                embed.title ?: "embed image", imageLoader,
+                Modifier.fillMaxWidth().heightIn(max = 120.dp).clip(RoundedCornerShape(4.dp))
             )
-            if (viewingEmbedImage) {
-                ImageViewer(imgUrl, embed.title ?: "embed image", imageLoader) { viewingEmbedImage = false }
-            }
         }
 
         if (!embed.footerText.isNullOrBlank()) {
