@@ -47,7 +47,16 @@ private const val DOUBLE_TAP_ZOOM = 2.5f
  * Back / swipe-back also dismisses (it is a dialog).
  */
 @Composable
-fun ImageViewer(url: String, contentDescription: String?, imageLoader: ImageLoader, onDismiss: () -> Unit) {
+fun ImageViewer(
+    url: String,
+    contentDescription: String?,
+    imageLoader: ImageLoader,
+    /** What "Save" downloads: the original, when [url] is a smaller copy. */
+    saveUrl: String = url,
+    /** Address of a smaller copy that is already on screen: shown while [url] loads, and instead of it if it can't. */
+    previewUrl: String? = null,
+    onDismiss: () -> Unit,
+) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -95,11 +104,16 @@ fun ImageViewer(url: String, contentDescription: String?, imageLoader: ImageLoad
                 },
             contentAlignment = Alignment.Center,
         ) {
+            var failed by remember(url) { mutableStateOf(false) }
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(if (failed) previewUrl else url)
+                    .placeholderMemoryCacheKey(previewUrl)
+                    .crossfade(true).build(),
                 imageLoader = imageLoader,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Fit,
+                onError = { if (previewUrl != null) failed = true },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer(
@@ -119,7 +133,7 @@ fun ImageViewer(url: String, contentDescription: String?, imageLoader: ImageLoad
                     if (!saving) {
                         saving = true
                         scope.launch {
-                            ImageSaver.save(context, url)
+                            ImageSaver.save(context, saveUrl)
                                 .onSuccess { Toast.makeText(context, "Saved to Pictures/Dihcord", Toast.LENGTH_SHORT).show() }
                                 .onFailure {
                                     Toast.makeText(context, "Couldn't save the picture.", Toast.LENGTH_SHORT).show()
