@@ -47,7 +47,9 @@ object Perf {
 
     /** Why Auto turns lite mode on, or null when the hardware is fine. */
     fun weaknessReason(hw: Hardware): String? = when {
-        hw.cores <= 2 -> "only ${hw.cores} CPU cores"
+        // So far every watch chip with a fast core has five of them (Exynos W1000, Snapdragon Wear Elite). Chips with
+        // fewer have only small, slow ones, however new the watch and however much RAM: a Snapdragon W5 is 4x Cortex-A53.
+        hw.cores <= 4 -> "only ${hw.cores} CPU cores"
         hw.totalMemBytes < LOW_MEMORY_BYTES -> "under 1.2 GB of RAM"
         // The low-RAM flag is deliberately ignored: Wear OS builds routinely set it, even on fast watches.
         else -> null

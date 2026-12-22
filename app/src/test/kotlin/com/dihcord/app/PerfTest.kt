@@ -30,7 +30,13 @@ class PerfTest {
     }
 
     @Test
+    fun `quad-core watches get lite mode however much memory they have`() {
+        // Pixel Watch 2-class (Snapdragon W5): 2 GB, but four small cores.
+        assertNotNull(Perf.weaknessReason(Perf.Hardware(cores = 4, totalMemBytes = 2 * gb, lowRamFlag = false)))
+    }
+
+    @Test
     fun `very little memory gets lite mode`() {
-        assertNotNull(Perf.weaknessReason(Perf.Hardware(cores = 4, totalMemBytes = gb, lowRamFlag = false)))
+        assertNotNull(Perf.weaknessReason(Perf.Hardware(cores = 5, totalMemBytes = gb, lowRamFlag = false)))
     }
 }
