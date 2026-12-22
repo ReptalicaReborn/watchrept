@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.dihcord.app.SetupPreferences
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -871,8 +872,6 @@ class DiscordRepository(
             ?.apply()
     }
 
-    private val loadedChannels = mutableSetOf<String>()
-
     /**
      * Mentions in [channelId] swiped away on the home screen: drop its pings and mark the channel read up to its
      * newest message, so the mention count clears here and on Discord.
@@ -932,7 +931,12 @@ class DiscordRepository(
         }
     }
 
-    suspend fun loadMessages(channelId: String) {
+    /**
+     * Loads the newest page of [channelId]: the copy saved on disk straight away, then the live one. Not on the
+     * caller's thread: screens call this from the UI thread, and reading, parsing and saving a page there holds up
+     * drawing.
+     */
+    suspend fun loadMessages(channelId: String): Unit = withContext(Dispatchers.IO) {
         // Fetch channel metadata if not cached
         if (!channelCache.containsKey(channelId)) {
             rest.getChannel(channelId).onSuccess { ch ->
@@ -976,7 +980,6 @@ class DiscordRepository(
                 if (merged == null) reachedStart.remove(channelId)
                 current + (channelId to (merged ?: fetchedList))
             }
-            loadedChannels.add(channelId)
         }.onFailure { handleApiError(it) }
     }
 
@@ -991,14 +994,15 @@ class DiscordRepository(
     /**
      * Loads the page of messages before the oldest one held for [channelId] and puts them in front.
      * Returns how many were added, 0 when there is nothing older (or a load is already running), -1 on error.
+     * Not on the caller's thread, like [loadMessages].
      */
-    suspend fun loadOlderMessages(channelId: String): Int {
-        if (channelId in reachedStart || !loadingOlder.add(channelId)) return 0
+    suspend fun loadOlderMessages(channelId: String): Int = withContext(Dispatchers.IO) {
+        if (channelId in reachedStart || !loadingOlder.add(channelId)) return@withContext 0
         try {
-            val oldest = _messages.value[channelId]?.firstOrNull()?.id ?: return 0
+            val oldest = _messages.value[channelId]?.firstOrNull()?.id ?: return@withContext 0
             val pageSize = com.dihcord.app.Perf.messagePageSize
             val fetched = rest.getMessages(channelId, limit = pageSize, before = oldest)
-                .getOrElse { handleApiError(it); return -1 }
+                .getOrElse { handleApiError(it); return@withContext -1 }
             if (fetched.size < pageSize) reachedStart.add(channelId)
             val older = fetched.reversed()
             older.forEach { userDisplayNames[it.author.id] = it.author.displayName }
@@ -1010,7 +1014,7 @@ class DiscordRepository(
                 added = fresh.size
                 current + (channelId to (fresh + existing))
             }
-            return added
+            added
         } finally {
             loadingOlder.remove(channelId)
         }
@@ -1969,7 +1973,6 @@ class DiscordRepository(
         _channelGuilds.value = channelGuildCache.toMap()
         messages.values.flatten().forEach { userDisplayNames[it.author.id] = it.author.displayName }
         _messages.value = messages
-        loadedChannels.addAll(messages.keys)
         _lastMessages.value = messages.mapNotNull { (id, list) -> list.lastOrNull()?.let { id to it } }.toMap()
         _readState.value = readState
         _presences.value = presences.associateBy { it.userId }
